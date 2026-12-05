@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -72,12 +74,23 @@ class VoiceController(
 ) : TextToSpeech.OnInitListener {
 
     private val appContext: Context = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
     private var pendingSpeakText: String? = null
+    private var pendingSpokenText: String? = null
     private var pendingUtteranceId: String? = null
     private var isCurrentlyListening: Boolean = false
+    private var isCurrentlySpeaking: Boolean = false
+
+    private val fallbackListenRunnable = Runnable {
+        if (!isCurrentlyListening) {
+            isCurrentlySpeaking = false
+            onSpeakingChange(false)
+            startListening()
+        }
+    }
 
     init {
         tts = TextToSpeech(appContext, this)
@@ -98,32 +111,39 @@ class VoiceController(
 
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
+                    isCurrentlySpeaking = true
                     onSpeakingChange(true)
                 }
 
                 override fun onDone(utteranceId: String?) {
+                    mainHandler.removeCallbacks(fallbackListenRunnable)
+                    isCurrentlySpeaking = false
                     onSpeakingChange(false)
                     if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-                        startListening()
+                        mainHandler.postDelayed({ startListening() }, 250L)
                     }
                 }
 
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
+                    mainHandler.removeCallbacks(fallbackListenRunnable)
+                    isCurrentlySpeaking = false
                     onSpeakingChange(false)
                     if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-                        startListening()
+                        mainHandler.postDelayed({ startListening() }, 250L)
                     }
                 }
             })
 
-            val queuedText = pendingSpeakText
+            val queuedDisplay = pendingSpeakText
+            val queuedSpoken = pendingSpokenText ?: queuedDisplay
             val queuedId = pendingUtteranceId ?: "task_done"
             pendingSpeakText = null
+            pendingSpokenText = null
             pendingUtteranceId = null
 
-            if (!queuedText.isNullOrBlank()) {
-                speak(queuedText, queuedId)
+            if (!queuedSpoken.isNullOrBlank()) {
+                speak(queuedDisplay.orEmpty(), queuedSpoken, queuedId)
             }
         } else {
             onSpeechError("Voice engine uplabdh nahi hai")
@@ -158,9 +178,10 @@ class VoiceController(
                     override fun onError(error: Int) {
                         isCurrentlyListening = false
                         onListenChange(false)
+                        if (isCurrentlySpeaking) return
                         val msg = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "HEYME sun raha hai..."
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hemi sun raha hai..."
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_SERVER -> "Offline speech pack check karein"
                             SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
@@ -188,14 +209,14 @@ class VoiceController(
     }
 
     fun startListening() {
-        if (isCurrentlyListening) return
+        mainHandler.removeCallbacks(fallbackListenRunnable)
+        if (isCurrentlyListening || isCurrentlySpeaking) return
 
         val rec = ensureRecognizer() ?: return
         try {
             tts?.stop()
         } catch (_: Exception) {
         }
-        onSpeakingChange(false)
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -206,9 +227,11 @@ class VoiceController(
 
         try {
             isCurrentlyListening = true
+            onListenChange(true)
             rec.startListening(intent)
         } catch (_: Exception) {
             isCurrentlyListening = false
+            onListenChange(false)
             recognizer?.destroy()
             recognizer = null
             onSpeechError("Sunne mein dikkat aa rahi hai")
@@ -224,20 +247,33 @@ class VoiceController(
         }
     }
 
-    fun speak(text: String, utteranceId: String = "task_done") {
-        if (text.isBlank()) return
+    fun speak(
+        displayText: String,
+        spokenText: String = displayText,
+        utteranceId: String = "task_done"
+    ) {
+        if (spokenText.isBlank()) return
         if (!ttsReady || tts == null) {
-            pendingSpeakText = text
+            pendingSpeakText = displayText
+            pendingSpokenText = spokenText
             pendingUtteranceId = utteranceId
             return
         }
 
         stopListening()
+        isCurrentlySpeaking = true
         onSpeakingChange(true)
 
+        if (utteranceId == "greeting_done" || utteranceId == "task_done") {
+            mainHandler.removeCallbacks(fallbackListenRunnable)
+            mainHandler.postDelayed(fallbackListenRunnable, 3200L)
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            val res = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val res = tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
             if (res == TextToSpeech.ERROR) {
+                mainHandler.removeCallbacks(fallbackListenRunnable)
+                isCurrentlySpeaking = false
                 onSpeakingChange(false)
                 if (utteranceId == "greeting_done" || utteranceId == "task_done") {
                     startListening()
@@ -245,7 +281,9 @@ class VoiceController(
             }
         } else {
             @Suppress("DEPRECATION")
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null)
+            tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, null)
+            mainHandler.removeCallbacks(fallbackListenRunnable)
+            isCurrentlySpeaking = false
             onSpeakingChange(false)
             if (utteranceId == "greeting_done" || utteranceId == "task_done") {
                 startListening()
@@ -254,7 +292,9 @@ class VoiceController(
     }
 
     fun release() {
+        mainHandler.removeCallbacks(fallbackListenRunnable)
         isCurrentlyListening = false
+        isCurrentlySpeaking = false
         try {
             recognizer?.destroy()
         } catch (_: Exception) {
@@ -310,9 +350,9 @@ class MainActivity : AppCompatActivity() {
                 isSpeaking = speaking
                 runOnUiThread {
                     if (speaking) {
-                        tvStatus.text = "HEYME bol raha hai..."
+                        tvStatus.text = "Hemi bol raha hai..."
                     } else if (!isListening) {
-                        tvStatus.text = "HEYME tayar hai"
+                        tvStatus.text = "Hemi tayar hai"
                     }
                 }
             },
@@ -320,7 +360,7 @@ class MainActivity : AppCompatActivity() {
                 isListening = listening
                 runOnUiThread {
                     if (listening && !isSpeaking) {
-                        tvStatus.text = "HEYME sun raha hai..."
+                        tvStatus.text = "Hemi sun raha hai..."
                     }
                 }
             },
@@ -333,7 +373,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing && !isDestroyed && !isSpeaking && !isListening) {
                                 voiceController.startListening()
                             }
-                        }, 2200L)
+                        }, 1800L)
                     }
                 }
             },
@@ -369,9 +409,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         greetedOnStart = true
-        val greeting = "My name is HEYME, sabhi system active hain sir."
+        val greeting = "My name is Hemi, sabhi system active hain sir."
         addHemiBubble(greeting)
-        voiceController.speak(greeting, "greeting_done")
+        voiceController.speak(greeting, greeting, "greeting_done")
     }
 
     private fun handleCommand(rawText: String) {
@@ -382,50 +422,50 @@ class MainActivity : AppCompatActivity() {
             lower.contains("time") || lower.contains("samay") || lower.contains("waqt") || lower.contains("baje") -> {
                 val ack = "Sir, time dekha ja raha hai."
                 addHemiBubble(ack)
-                voiceController.speak(ack, "working_time")
+                voiceController.speak(ack, ack, "working_time")
 
                 rvChat.postDelayed({
                     val nowTime = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                     val reply = "Sir, abhi $nowTime ho raha hai."
                     addHemiBubble(reply)
-                    voiceController.speak(reply, "task_done")
+                    voiceController.speak(reply, reply, "task_done")
                 }, 1300L)
             }
 
             lower.contains("battery") || lower.contains("charge") || lower.contains("backup") -> {
                 val ack = "Sir, battery backup check kiya ja raha hai."
                 addHemiBubble(ack)
-                voiceController.speak(ack, "working_battery")
+                voiceController.speak(ack, ack, "working_battery")
 
                 rvChat.postDelayed({
                     val batteryInfo = getBatteryStatusText()
                     addHemiBubble(batteryInfo)
-                    voiceController.speak(batteryInfo, "task_done")
+                    voiceController.speak(batteryInfo, batteryInfo, "task_done")
                 }, 1300L)
             }
 
             lower.contains("din") || lower.contains("day") || lower.contains("aaj") || lower.contains("war") || lower.contains("vaar") -> {
                 val ack = "Sir, aaj ka din dekha ja raha hai."
                 addHemiBubble(ack)
-                voiceController.speak(ack, "working_day")
+                voiceController.speak(ack, ack, "working_day")
 
                 rvChat.postDelayed({
                     val dayName = SimpleDateFormat("EEEE", Locale.getDefault()).format(Date())
                     val reply = "Sir, aaj $dayName hai."
                     addHemiBubble(reply)
-                    voiceController.speak(reply, "task_done")
+                    voiceController.speak(reply, reply, "task_done")
                 }, 1300L)
             }
 
             else -> {
                 val ack = "Sir, yeh kaam kiya ja raha hai."
                 addHemiBubble(ack)
-                voiceController.speak(ack, "working_general")
+                voiceController.speak(ack, ack, "working_general")
 
                 rvChat.postDelayed({
                     val reply = "Sir, is command ka feature abhi set nahi hai."
                     addHemiBubble(reply)
-                    voiceController.speak(reply, "task_done")
+                    voiceController.speak(reply, reply, "task_done")
                 }, 1300L)
             }
         }
@@ -466,4 +506,3 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
-
