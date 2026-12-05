@@ -75,7 +75,9 @@ class VoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+    private var pendingSpeakText: String? = null
     private var pendingUtteranceId: String? = null
+    private var isCurrentlyListening: Boolean = false
 
     init {
         tts = TextToSpeech(appContext, this)
@@ -83,10 +85,10 @@ class VoiceController(
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val res = tts?.setLanguage(Locale("en", "IN"))
-            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                val hiRes = tts?.setLanguage(Locale("hi", "IN"))
-                if (hiRes == TextToSpeech.LANG_MISSING_DATA || hiRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            val hiRes = tts?.setLanguage(Locale("hi", "IN"))
+            if (hiRes == TextToSpeech.LANG_MISSING_DATA || hiRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                val enRes = tts?.setLanguage(Locale("en", "IN"))
+                if (enRes == TextToSpeech.LANG_MISSING_DATA || enRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.language = Locale.getDefault()
                 }
             }
@@ -109,95 +111,123 @@ class VoiceController(
                 @Deprecated("Deprecated in Java")
                 override fun onError(utteranceId: String?) {
                     onSpeakingChange(false)
-                    startListening()
+                    if (utteranceId == "greeting_done" || utteranceId == "task_done") {
+                        startListening()
+                    }
                 }
             })
 
-            pendingUtteranceId?.let {
-                pendingUtteranceId = null
-                onSpeakingChange(false)
-                startListening()
+            val queuedText = pendingSpeakText
+            val queuedId = pendingUtteranceId ?: "task_done"
+            pendingSpeakText = null
+            pendingUtteranceId = null
+
+            if (!queuedText.isNullOrBlank()) {
+                speak(queuedText, queuedId)
             }
         } else {
             onSpeechError("Voice engine uplabdh nahi hai")
+            startListening()
         }
     }
 
-    fun startListening() {
+    private fun ensureRecognizer(): SpeechRecognizer? {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onSpeechError("Didn't have the speech recognizer")
-            return
+            onSpeechError("Speech recognizer uplabdh nahi")
+            return null
         }
-
-        recognizer?.destroy()
-        tts?.stop()
-        onSpeakingChange(false)
-
-        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {
-                    onListenChange(true)
-                }
-
-                override fun onBeginningOfSpeech() {}
-
-                override fun onRmsChanged(rmsdB: Float) {}
-
-                override fun onBufferReceived(buffer: ByteArray?) {}
-
-                override fun onEndOfSpeech() {
-                    onListenChange(false)
-                }
-
-                override fun onError(error: Int) {
-                    onListenChange(false)
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't get you, try again"
-                        SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_SERVER -> "Offline speech pack check karein"
-                        SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
-                        else -> "Dobara koshish karein ($error)"
+        if (recognizer == null) {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+                setRecognitionListener(object : RecognitionListener {
+                    override fun onReadyForSpeech(params: Bundle?) {
+                        isCurrentlyListening = true
+                        onListenChange(true)
                     }
-                    onSpeechError(msg)
-                }
 
-                override fun onResults(results: Bundle?) {
-                    onListenChange(false)
-                    val text = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                        .orEmpty()
-                    onSpeechResult(text)
-                }
+                    override fun onBeginningOfSpeech() {}
 
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+                    override fun onRmsChanged(rmsdB: Float) {}
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        isCurrentlyListening = false
+                        onListenChange(false)
+                    }
+
+                    override fun onError(error: Int) {
+                        isCurrentlyListening = false
+                        onListenChange(false)
+                        val msg = when (error) {
+                            SpeechRecognizer.ERROR_NO_MATCH,
+                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "HEYME sun raha hai..."
+                            SpeechRecognizer.ERROR_NETWORK,
+                            SpeechRecognizer.ERROR_SERVER -> "Offline speech pack check karein"
+                            SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
+                            else -> "Dobara koshish karein ($error)"
+                        }
+                        onSpeechError(msg)
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        isCurrentlyListening = false
+                        onListenChange(false)
+                        val text = results
+                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            ?.firstOrNull()
+                            .orEmpty()
+                        onSpeechResult(text)
+                    }
+
+                    override fun onPartialResults(partialResults: Bundle?) {}
+                    override fun onEvent(eventType: Int, params: Bundle?) {}
+                })
+            }
         }
+        return recognizer
+    }
+
+    fun startListening() {
+        if (isCurrentlyListening) return
+
+        val rec = ensureRecognizer() ?: return
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        onSpeakingChange(false)
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
 
         try {
-            recognizer?.startListening(intent)
+            isCurrentlyListening = true
+            rec.startListening(intent)
         } catch (_: Exception) {
+            isCurrentlyListening = false
+            recognizer?.destroy()
+            recognizer = null
             onSpeechError("Sunne mein dikkat aa rahi hai")
         }
     }
 
     fun stopListening() {
+        isCurrentlyListening = false
         onListenChange(false)
-        recognizer?.stopListening()
+        try {
+            recognizer?.stopListening()
+        } catch (_: Exception) {
+        }
     }
 
     fun speak(text: String, utteranceId: String = "task_done") {
         if (text.isBlank()) return
         if (!ttsReady || tts == null) {
+            pendingSpeakText = text
             pendingUtteranceId = utteranceId
             return
         }
@@ -206,7 +236,13 @@ class VoiceController(
         onSpeakingChange(true)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            val res = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            if (res == TextToSpeech.ERROR) {
+                onSpeakingChange(false)
+                if (utteranceId == "greeting_done" || utteranceId == "task_done") {
+                    startListening()
+                }
+            }
         } else {
             @Suppress("DEPRECATION")
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null)
@@ -218,10 +254,17 @@ class VoiceController(
     }
 
     fun release() {
-        recognizer?.destroy()
+        isCurrentlyListening = false
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
         recognizer = null
-        tts?.stop()
-        tts?.shutdown()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
         tts = null
     }
 }
@@ -290,7 +333,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing && !isDestroyed && !isSpeaking && !isListening) {
                                 voiceController.startListening()
                             }
-                        }, 1500L)
+                        }, 2200L)
                     }
                 }
             },
@@ -329,12 +372,6 @@ class MainActivity : AppCompatActivity() {
         val greeting = "My name is HEYME, sabhi system active hain sir."
         addHemiBubble(greeting)
         voiceController.speak(greeting, "greeting_done")
-
-        rvChat.postDelayed({
-            if (!isFinishing && !isDestroyed && !isSpeaking && !isListening) {
-                voiceController.startListening()
-            }
-        }, 2500L)
     }
 
     private fun handleCommand(rawText: String) {
@@ -429,3 +466,4 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
