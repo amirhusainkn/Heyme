@@ -15,7 +15,7 @@
         android:paddingTop="10dp"
         android:paddingEnd="14dp"
         android:paddingBottom="10dp"
-        android:textColor="#1F1A00"
+        android:textColor="#F5EFEA"
         android:textSize="16sp" />
 
 </LinearLayout>
