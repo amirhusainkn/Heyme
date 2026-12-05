@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         adapter = ChatBubbleAdapter(messages)
         rvChat.layoutManager = LinearLayoutManager(this).apply {
-            stackFromEnd = true
+            stackFromEnd = false
         }
         rvChat.adapter = adapter
 
@@ -106,11 +106,17 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val res = tts?.setLanguage(Locale("hi", "IN"))
+            val res = tts?.setLanguage(Locale("en", "IN"))
             if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                tts?.language = Locale.ENGLISH
+                val hiRes = tts?.setLanguage(Locale("hi", "IN"))
+                if (hiRes == TextToSpeech.LANG_MISSING_DATA || hiRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts?.language = Locale.US
+                }
             }
+            tts?.setSpeechRate(0.95f)
+            tts?.setPitch(1.0f)
             ttsReady = true
+
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {
                     isSpeaking = true
@@ -168,7 +174,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             return
         }
         greetedOnStart = true
-        val greeting = "Sir, main active hoon. Sir, mera naam Hemi hai. Sabhi system active hain."
+        val greeting = "My name is Hemi, sabhi system active hain sir."
         addHemiBubble(greeting)
         speakText(greeting, "greeting_done")
     }
@@ -176,7 +182,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     private fun setupSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             tvStatus.text = "Speech recognizer uplabdh nahi"
-            addHemiBubble("Sir, is device par speech recognition service nahi mil rahi.")
+            addHemiBubble("Sir, is phone par speech recognition service nahi mil rahi.")
             return
         }
 
@@ -204,16 +210,15 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     isListening = false
                     if (isSpeaking) return
 
-                    val msg = when (error) {
+                    tvStatus.text = when (error) {
                         SpeechRecognizer.ERROR_NETWORK,
-                        SpeechRecognizer.ERROR_SERVER -> "Internet ya offline speech pack check karein"
+                        SpeechRecognizer.ERROR_SERVER -> "Offline speech service check karein"
                         SpeechRecognizer.ERROR_NO_MATCH,
                         SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hemi sun raha hai..."
                         SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
                         else -> "Hemi tayar hai"
                     }
-                    tvStatus.text = msg
-                    scheduleListen(1200L)
+                    scheduleListen(2000L)
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -226,7 +231,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     if (!text.isNullOrEmpty()) {
                         handleCommand(text)
                     } else {
-                        scheduleListen(1000L)
+                        scheduleListen(1800L)
                     }
                 }
 
@@ -253,7 +258,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         try {
             speechRecognizer?.startListening(intent)
         } catch (_: Exception) {
-            scheduleListen(1500L)
+            scheduleListen(2500L)
         }
     }
 
@@ -301,7 +306,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 speakText(ack, "working_general")
 
                 rvChat.postDelayed({
-                    val reply = "Sir, maine aapki baat sun li hai: $rawText"
+                    val reply = "Sir, is command ka feature abhi set nahi hai."
                     addHemiBubble(reply)
                     speakText(reply, "task_done")
                 }, 1300L)
@@ -335,11 +340,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 @Suppress("DEPRECATION")
                 tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null)
                 if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-                    scheduleListen(1500L)
+                    scheduleListen(2000L)
                 }
             }
         } else if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-            scheduleListen(1200L)
+            scheduleListen(2000L)
         }
     }
 
