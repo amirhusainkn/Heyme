@@ -98,10 +98,10 @@ class VoiceController(
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val hiRes = tts?.setLanguage(Locale("hi", "IN"))
-            if (hiRes == TextToSpeech.LANG_MISSING_DATA || hiRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                val enRes = tts?.setLanguage(Locale("en", "IN"))
-                if (enRes == TextToSpeech.LANG_MISSING_DATA || enRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+            val enRes = tts?.setLanguage(Locale("en", "IN"))
+            if (enRes == TextToSpeech.LANG_MISSING_DATA || enRes == TextToSpeech.LANG_NOT_SUPPORTED) {
+                val hiRes = tts?.setLanguage(Locale("hi", "IN"))
+                if (hiRes == TextToSpeech.LANG_MISSING_DATA || hiRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts?.language = Locale.getDefault()
                 }
             }
@@ -120,7 +120,7 @@ class VoiceController(
                     isCurrentlySpeaking = false
                     onSpeakingChange(false)
                     if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-                        mainHandler.postDelayed({ startListening() }, 250L)
+                        mainHandler.postDelayed({ startListening() }, 350L)
                     }
                 }
 
@@ -130,7 +130,7 @@ class VoiceController(
                     isCurrentlySpeaking = false
                     onSpeakingChange(false)
                     if (utteranceId == "greeting_done" || utteranceId == "task_done") {
-                        mainHandler.postDelayed({ startListening() }, 250L)
+                        mainHandler.postDelayed({ startListening() }, 350L)
                     }
                 }
             })
@@ -183,7 +183,7 @@ class VoiceController(
                             SpeechRecognizer.ERROR_NO_MATCH,
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hemi sun raha hai..."
                             SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_SERVER -> "Offline speech pack check karein"
+                            SpeechRecognizer.ERROR_SERVER -> "Offline English/Hindi pack check karein"
                             SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
                             else -> "Dobara koshish karein ($error)"
                         }
@@ -213,14 +213,10 @@ class VoiceController(
         if (isCurrentlyListening || isCurrentlySpeaking) return
 
         val rec = ensureRecognizer() ?: return
-        try {
-            tts?.stop()
-        } catch (_: Exception) {
-        }
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "hi-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
@@ -266,7 +262,7 @@ class VoiceController(
 
         if (utteranceId == "greeting_done" || utteranceId == "task_done") {
             mainHandler.removeCallbacks(fallbackListenRunnable)
-            mainHandler.postDelayed(fallbackListenRunnable, 3200L)
+            mainHandler.postDelayed(fallbackListenRunnable, 5500L)
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -373,7 +369,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing && !isDestroyed && !isSpeaking && !isListening) {
                                 voiceController.startListening()
                             }
-                        }, 1800L)
+                        }, 2000L)
                     }
                 }
             },
@@ -429,7 +425,7 @@ class MainActivity : AppCompatActivity() {
                     val reply = "Sir, abhi $nowTime ho raha hai."
                     addHemiBubble(reply)
                     voiceController.speak(reply, reply, "task_done")
-                }, 1300L)
+                }, 1500L)
             }
 
             lower.contains("battery") || lower.contains("charge") || lower.contains("backup") -> {
@@ -441,7 +437,7 @@ class MainActivity : AppCompatActivity() {
                     val batteryInfo = getBatteryStatusText()
                     addHemiBubble(batteryInfo)
                     voiceController.speak(batteryInfo, batteryInfo, "task_done")
-                }, 1300L)
+                }, 1500L)
             }
 
             lower.contains("din") || lower.contains("day") || lower.contains("aaj") || lower.contains("war") || lower.contains("vaar") -> {
@@ -454,7 +450,7 @@ class MainActivity : AppCompatActivity() {
                     val reply = "Sir, aaj $dayName hai."
                     addHemiBubble(reply)
                     voiceController.speak(reply, reply, "task_done")
-                }, 1300L)
+                }, 1500L)
             }
 
             else -> {
@@ -466,7 +462,7 @@ class MainActivity : AppCompatActivity() {
                     val reply = "Sir, is command ka feature abhi set nahi hai."
                     addHemiBubble(reply)
                     voiceController.speak(reply, reply, "task_done")
-                }, 1300L)
+                }, 1500L)
             }
         }
     }
