@@ -69,7 +69,7 @@ class VoiceController(
     context: Context,
     private val onSpeakingChange: (Boolean) -> Unit,
     private val onListenChange: (Boolean) -> Unit,
-    private val onSpeechError: (String) -> Unit,
+    private val onCannotHear: (String) -> Unit,
     private val onSpeechResult: (String) -> Unit
 ) : TextToSpeech.OnInitListener {
 
@@ -78,7 +78,7 @@ class VoiceController(
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
-    private var pendingSpeakText: String? = null
+    private var pendingDisplayText: String? = null
     private var pendingSpokenText: String? = null
     private var pendingUtteranceId: String? = null
     private var isCurrentlyListening: Boolean = false
@@ -135,10 +135,10 @@ class VoiceController(
                 }
             })
 
-            val queuedDisplay = pendingSpeakText
+            val queuedDisplay = pendingDisplayText
             val queuedSpoken = pendingSpokenText ?: queuedDisplay
             val queuedId = pendingUtteranceId ?: "task_done"
-            pendingSpeakText = null
+            pendingDisplayText = null
             pendingSpokenText = null
             pendingUtteranceId = null
 
@@ -146,64 +146,68 @@ class VoiceController(
                 speak(queuedDisplay.orEmpty(), queuedSpoken, queuedId)
             }
         } else {
-            onSpeechError("Voice engine uplabdh nahi hai")
+            onCannotHear("Sir, main sun nahi pa raha hoon.")
             startListening()
         }
     }
 
-    private fun ensureRecognizer(): SpeechRecognizer? {
+    private fun recreateRecognizer(): SpeechRecognizer? {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            onSpeechError("Speech recognizer uplabdh nahi")
+            onCannotHear("Sir, main sun nahi pa raha hoon.")
             return null
         }
-        if (recognizer == null) {
-            recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        isCurrentlyListening = true
-                        onListenChange(true)
-                    }
+        try {
+            recognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        recognizer = null
 
-                    override fun onBeginningOfSpeech() {}
+        recognizer = SpeechRecognizer.createSpeechRecognizer(appContext).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    isCurrentlyListening = true
+                    onListenChange(true)
+                }
 
-                    override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBeginningOfSpeech() {}
 
-                    override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onRmsChanged(rmsdB: Float) {}
 
-                    override fun onEndOfSpeech() {
-                        isCurrentlyListening = false
-                        onListenChange(false)
-                    }
+                override fun onBufferReceived(buffer: ByteArray?) {}
 
-                    override fun onError(error: Int) {
-                        isCurrentlyListening = false
-                        onListenChange(false)
-                        if (isCurrentlySpeaking) return
-                        val msg = when (error) {
-                            SpeechRecognizer.ERROR_NO_MATCH,
-                            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hemi sun raha hai..."
-                            SpeechRecognizer.ERROR_NETWORK,
-                            SpeechRecognizer.ERROR_SERVER -> "Offline English/Hindi pack check karein"
-                            SpeechRecognizer.ERROR_AUDIO -> "Mic audio error"
-                            else -> "Dobara koshish karein ($error)"
+                override fun onEndOfSpeech() {
+                    isCurrentlyListening = false
+                    onListenChange(false)
+                }
+
+                override fun onError(error: Int) {
+                    isCurrentlyListening = false
+                    onListenChange(false)
+                    if (isCurrentlySpeaking) return
+
+                    when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> {
+                            onSpeechResult("")
                         }
-                        onSpeechError(msg)
+                        else -> {
+                            onCannotHear("Sir, main sun nahi pa raha hoon.")
+                        }
                     }
+                }
 
-                    override fun onResults(results: Bundle?) {
-                        isCurrentlyListening = false
-                        onListenChange(false)
-                        val text = results
-                            ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
-                            .orEmpty()
-                        onSpeechResult(text)
-                    }
+                override fun onResults(results: Bundle?) {
+                    isCurrentlyListening = false
+                    onListenChange(false)
+                    val text = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        .orEmpty()
+                    onSpeechResult(text)
+                }
 
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
         }
         return recognizer
     }
@@ -212,7 +216,7 @@ class VoiceController(
         mainHandler.removeCallbacks(fallbackListenRunnable)
         if (isCurrentlyListening || isCurrentlySpeaking) return
 
-        val rec = ensureRecognizer() ?: return
+        val rec = recreateRecognizer() ?: return
 
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -230,7 +234,7 @@ class VoiceController(
             onListenChange(false)
             recognizer?.destroy()
             recognizer = null
-            onSpeechError("Sunne mein dikkat aa rahi hai")
+            onCannotHear("Sir, main sun nahi pa raha hoon.")
         }
     }
 
@@ -250,7 +254,7 @@ class VoiceController(
     ) {
         if (spokenText.isBlank()) return
         if (!ttsReady || tts == null) {
-            pendingSpeakText = displayText
+            pendingDisplayText = displayText
             pendingSpokenText = spokenText
             pendingUtteranceId = utteranceId
             return
@@ -322,8 +326,10 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 greetAndStartListening()
             } else {
-                tvStatus.text = "Mic permission zaroori hai"
-                addHemiBubble("Sir, mic ki permission dein taake main sun sakoon.")
+                tvStatus.text = "Hearing..."
+                val msg = "Sir, main sun nahi pa raha hoon."
+                addHemiBubble(msg)
+                voiceController.speak(msg, msg, "task_done")
             }
         }
 
@@ -346,9 +352,9 @@ class MainActivity : AppCompatActivity() {
                 isSpeaking = speaking
                 runOnUiThread {
                     if (speaking) {
-                        tvStatus.text = "Hemi bol raha hai..."
+                        tvStatus.text = "Speaking..."
                     } else if (!isListening) {
-                        tvStatus.text = "Hemi tayar hai"
+                        tvStatus.text = "Hearing..."
                     }
                 }
             },
@@ -356,32 +362,22 @@ class MainActivity : AppCompatActivity() {
                 isListening = listening
                 runOnUiThread {
                     if (listening && !isSpeaking) {
-                        tvStatus.text = "Hemi sun raha hai..."
+                        tvStatus.text = "Hearing..."
                     }
                 }
             },
-            onSpeechError = { errMsg ->
+            onCannotHear = { msg ->
                 runOnUiThread {
                     isListening = false
-                    tvStatus.text = errMsg
-                    if (!isFinishing && !isDestroyed && !isSpeaking) {
-                        rvChat.postDelayed({
-                            if (!isFinishing && !isDestroyed && !isSpeaking && !isListening) {
-                                voiceController.startListening()
-                            }
-                        }, 2000L)
-                    }
+                    tvStatus.text = "Hearing..."
+                    addHemiBubble(msg)
+                    voiceController.speak(msg, msg, "task_done")
                 }
             },
             onSpeechResult = { text ->
                 runOnUiThread {
                     isListening = false
-                    val clean = text.trim()
-                    if (clean.isNotEmpty()) {
-                        handleCommand(clean)
-                    } else {
-                        voiceController.startListening()
-                    }
+                    handleCommand(text.trim())
                 }
             }
         )
@@ -411,8 +407,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleCommand(rawText: String) {
-        addUserBubble(rawText)
-        val lower = rawText.lowercase(Locale.ROOT)
+        val cleanText = rawText.trim()
+        if (cleanText.isEmpty()) {
+            val notUnderstood = "Sir, mujhe samajh mein nahi aaya."
+            addHemiBubble(notUnderstood)
+            voiceController.speak(notUnderstood, notUnderstood, "task_done")
+            return
+        }
+
+        addUserBubble(cleanText)
+        val lower = cleanText.lowercase(Locale.ROOT)
 
         when {
             lower.contains("time") || lower.contains("samay") || lower.contains("waqt") || lower.contains("baje") -> {
@@ -454,15 +458,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             else -> {
-                val ack = "Sir, yeh kaam kiya ja raha hai."
-                addHemiBubble(ack)
-                voiceController.speak(ack, ack, "working_general")
-
-                rvChat.postDelayed({
-                    val reply = "Sir, is command ka feature abhi set nahi hai."
-                    addHemiBubble(reply)
-                    voiceController.speak(reply, reply, "task_done")
-                }, 1500L)
+                val notUnderstood = "Sir, mujhe samajh mein nahi aaya."
+                addHemiBubble(notUnderstood)
+                voiceController.speak(notUnderstood, notUnderstood, "task_done")
             }
         }
     }
