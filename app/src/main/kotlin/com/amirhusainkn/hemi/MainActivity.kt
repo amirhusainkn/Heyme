@@ -143,8 +143,11 @@ class OfflineVoiceController(
 
     private fun prepareModelAsync() {
         Thread {
+            val targetDir = File(context.filesDir, "vosk-model")
             try {
-                val targetDir = File(context.filesDir, "vosk-model")
+                if (targetDir.exists()) {
+                    targetDir.deleteRecursively()
+                }
                 copyAssetFolderIfNeeded("vosk-model", targetDir)
                 val loadedModel = Model(targetDir.absolutePath)
                 mainHandler.post {
@@ -157,12 +160,29 @@ class OfflineVoiceController(
                 }
             } catch (e: Exception) {
                 val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                val treeSummary = buildFileSummary(targetDir)
                 mainHandler.post {
                     modelReady = false
-                    onCannotHear("Model error: $reason")
+                    onCannotHear("Model error: $reason\n\n$treeSummary")
                 }
             }
         }.start()
+    }
+
+    private fun buildFileSummary(root: File): String {
+        if (!root.exists()) return "Target folder does not exist."
+        val lines = mutableListOf<String>()
+        root.walkTopDown().maxDepth(3).forEach { file ->
+            if (file != root) {
+                val relPath = file.relativeTo(root).path
+                if (file.isDirectory) {
+                    lines.add("[$relPath/]")
+                } else {
+                    lines.add("$relPath (${file.length()} B)")
+                }
+            }
+        }
+        return if (lines.isEmpty()) "No files extracted." else lines.joinToString("\n")
     }
 
     private fun copyAssetFolderIfNeeded(assetPath: String, targetDir: File) {
@@ -179,9 +199,7 @@ class OfflineVoiceController(
             if (subChildren != null && subChildren.isNotEmpty()) {
                 copyAssetFolderIfNeeded(childAssetPath, childTargetFile)
             } else {
-                if (!childTargetFile.exists() || childTargetFile.length() == 0L) {
-                    copySingleAssetFile(childAssetPath, childTargetFile)
-                }
+                copySingleAssetFile(childAssetPath, childTargetFile)
             }
         }
     }
