@@ -79,8 +79,7 @@ class OfflineVoiceController(
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
-    private var pendingSpeechText: String? = null
-    private var pendingUtteranceId: String? = null
+    private val pendingSpeechQueue = ArrayDeque<Triple<String, String, String>>()
 
     private var voskModel: Model? = null
     private var speechService: SpeechService? = null
@@ -112,7 +111,7 @@ class OfflineVoiceController(
                 override fun onDone(utteranceId: String?) {
                     mainHandler.post {
                         onSpeakingChange(false)
-                        if (shouldListenAfterSpeech) {
+                        if (pendingSpeechQueue.isEmpty() && shouldListenAfterSpeech) {
                             shouldListenAfterSpeech = false
                             startListening()
                         }
@@ -123,7 +122,7 @@ class OfflineVoiceController(
                 override fun onError(utteranceId: String?) {
                     mainHandler.post {
                         onSpeakingChange(false)
-                        if (shouldListenAfterSpeech) {
+                        if (pendingSpeechQueue.isEmpty() && shouldListenAfterSpeech) {
                             shouldListenAfterSpeech = false
                             startListening()
                         }
@@ -131,12 +130,9 @@ class OfflineVoiceController(
                 }
             })
             ttsReady = true
-            val queuedText = pendingSpeechText
-            val queuedId = pendingUtteranceId
-            pendingSpeechText = null
-            pendingUtteranceId = null
-            if (queuedText != null) {
-                speak(queuedText, queuedText, queuedId ?: "task_done")
+            while (pendingSpeechQueue.isNotEmpty()) {
+                val item = pendingSpeechQueue.removeFirst()
+                speak(item.first, item.second, item.third)
             }
         }
     }
@@ -225,17 +221,18 @@ class OfflineVoiceController(
     }
 
     fun speak(spokenText: String, displayText: String, utteranceId: String) {
-        shouldListenAfterSpeech = (utteranceId == "greeting_done" || utteranceId == "task_done")
+        if (utteranceId == "greeting_done" || utteranceId == "task_done") {
+            shouldListenAfterSpeech = true
+        }
         if (!ttsReady || tts == null) {
-            pendingSpeechText = spokenText
-            pendingUtteranceId = utteranceId
+            pendingSpeechQueue.addLast(Triple(spokenText, displayText, utteranceId))
             return
         }
         stopListeningInternal()
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
         }
-        tts?.speak(spokenText, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
+        tts?.speak(spokenText, TextToSpeech.QUEUE_ADD, params, utteranceId)
     }
 
     fun startListening() {
@@ -338,6 +335,7 @@ class OfflineVoiceController(
     }
 
     fun release() {
+        pendingSpeechQueue.clear()
         cancelSilenceTimer()
         stopListeningInternal()
         tts?.stop()
@@ -420,6 +418,7 @@ class MainActivity : AppCompatActivity() {
             onSpeechResult = { text ->
                 runOnUiThread {
                     isListening = false
+                    addUserBubble(text.trim())
                     handleCommand(text.trim())
                 }
             }
@@ -460,7 +459,6 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        addUserBubble(cleanText)
         val lower = cleanText.lowercase(Locale.ROOT)
 
         when {
