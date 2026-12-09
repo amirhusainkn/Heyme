@@ -155,10 +155,11 @@ class OfflineVoiceController(
                         startListening()
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
                 mainHandler.post {
                     modelReady = false
-                    onCannotHear("Sir, offline voice model load nahi ho saka.")
+                    onCannotHear("Model error: $reason")
                 }
             }
         }.start()
@@ -233,9 +234,10 @@ class OfflineVoiceController(
             service.startListening(this)
             onListenChange(true)
             resetSilenceTimer()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
             onListenChange(false)
-            onCannotHear("Sir, mic shuru nahi ho saka.")
+            onCannotHear("Mic error: $reason")
         }
     }
 
@@ -362,7 +364,7 @@ class MainActivity : AppCompatActivity() {
 
         adapter = ChatBubbleAdapter(messages)
         rvChat.layoutManager = LinearLayoutManager(this).apply {
-            stackFromEnd = true
+            stackFromEnd = false
         }
         rvChat.adapter = adapter
 
@@ -392,7 +394,7 @@ class MainActivity : AppCompatActivity() {
             onCannotHear = { msg ->
                 runOnUiThread {
                     isListening = false
-                    tvStatus.text = "Hearing..."
+                    tvStatus.text = "Ready"
                     addHemiBubble(msg)
                     voiceController.speak(msg, msg, "task_done")
                 }
