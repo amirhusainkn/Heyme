@@ -141,10 +141,17 @@ class OfflineVoiceController(
         Thread {
             val targetDir = File(context.filesDir, "vosk-model")
             try {
-                if (targetDir.exists()) {
-                    targetDir.deleteRecursively()
+                if (!targetDir.exists()) {
+                    copyAssetFolderIfNeeded("vosk-model", targetDir)
+                } else {
+                    val hasModelFiles = File(targetDir, "am/final.mdl").exists() &&
+                        File(targetDir, "graph/HCLr.fst").exists() &&
+                        File(targetDir, "graph/Gr.fst").exists()
+                    if (!hasModelFiles) {
+                        targetDir.deleteRecursively()
+                        copyAssetFolderIfNeeded("vosk-model", targetDir)
+                    }
                 }
-                copyAssetFolderIfNeeded("vosk-model", targetDir)
                 val loadedModel = Model(targetDir.absolutePath)
                 mainHandler.post {
                     voskModel = loadedModel
@@ -156,29 +163,12 @@ class OfflineVoiceController(
                 }
             } catch (e: Exception) {
                 val reason = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
-                val treeSummary = buildFileSummary(targetDir)
                 mainHandler.post {
                     modelReady = false
-                    onCannotHear("Model error: $reason\n\n$treeSummary")
+                    onCannotHear("Sir, offline model load nahi ho saka ($reason).")
                 }
             }
         }.start()
-    }
-
-    private fun buildFileSummary(root: File): String {
-        if (!root.exists()) return "Target folder does not exist."
-        val lines = mutableListOf<String>()
-        root.walkTopDown().maxDepth(3).forEach { file ->
-            if (file != root) {
-                val relPath = file.relativeTo(root).path
-                if (file.isDirectory) {
-                    lines.add("[$relPath/]")
-                } else {
-                    lines.add("$relPath (${file.length()} B)")
-                }
-            }
-        }
-        return if (lines.isEmpty()) "No files extracted." else lines.joinToString("\n")
     }
 
     private fun copyAssetFolderIfNeeded(assetPath: String, targetDir: File) {
