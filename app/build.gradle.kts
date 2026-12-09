@@ -44,4 +44,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+implementation("com.alphacephei:vosk-android:0.3.47")
+implementation("net.java.dev.jna:jna:5.14.0@aar")
 }
+
